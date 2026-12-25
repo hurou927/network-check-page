@@ -163,6 +163,7 @@ legend { float: left; width: 100%; padding: 0; color: var(--text-2); }
 .notice { margin-top: var(--s4); padding: 0 var(--s4); color: var(--text-2); font-size: var(--text-sm); }
 .notice h2 { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s2); color: var(--text); font-size: var(--text-md); font-weight: 600; }
 .notice ul { max-width: 62em; padding-left: 1.3em; list-style: disc; }
+.notice button { margin-top: var(--s4); }
 .notice li + li { margin-top: var(--s1); }
 #banner { margin-bottom: var(--s5); padding: var(--s3) var(--s4); border: 1px solid var(--mismatch); border-radius: var(--r-panel); font-size: var(--text-sm); }
 
@@ -301,6 +302,7 @@ dialog h2 { margin-bottom: var(--s4); font-size: var(--text-lg); font-weight: 60
       <li>表示用のフォントをGoogle Fontsから読み込みます。Googleにも通信元IPアドレスなどが伝わります。読み込めない場合は端末のフォントで表示します。</li>
       <li>プロファイルと履歴はこのブラウザの保存領域（localStorage）にだけ保存し、外部へ送信しません。アクセス解析も使っていません。</li>
     </ul>
+    <button id="reset" type="button"><svg class="icon" aria-hidden="true"><use href="#i-trash-2"/></svg>保存データを初期化</button>
   </section>
 </main>
 
@@ -550,6 +552,14 @@ function backupBroken(key, raw) {
 function writeStore(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); return true; }
   catch { toast('ブラウザの保存領域に書き込めませんでした。'); return false; }
+}
+
+// 同じオリジンのほかのページのデータを消さないよう、このツールのキーだけを削除する
+function resetStore() {
+  try {
+    for (const key of Object.values(KEYS)) { localStorage.removeItem(key); localStorage.removeItem(`${key}.broken`); }
+    return true;
+  } catch { return false; }
 }
 
 function loadProfiles() {
@@ -1017,6 +1027,14 @@ $('import-file').addEventListener('change', e => { const f = e.target.files[0]; 
 $('clear-history').addEventListener('click', () => confirmDialog('履歴を削除', `${history.length}件の履歴をすべて削除します。元に戻せません。`, [['削除', () => {
   if (writeStore(KEYS.history, [])) { history = []; showAllHistory = false; renderHistory(); toast('履歴を削除しました'); }
 }]]));
+$('reset').addEventListener('click', () => confirmDialog('保存データを初期化',
+  `プロファイル${profiles.length}件、接続履歴${history.length}件、期待するDNS Protocolの設定をすべて削除します。元に戻せません。\n\nプロファイルを残したい場合は、先にエクスポートしてください。`, [['初期化', () => {
+    if (!resetStore()) { toast('保存データを削除できませんでした。'); return; }
+    warnings.clear();
+    showAllHistory = false; compareId = null;
+    loadAll(); renderProtocolChecks(); render();
+    toast('保存データを初期化しました');
+  }]]));
 // 別のタブでの変更を取り込み、古い内容で上書きしないようにする
 window.addEventListener('storage', e => {
   if (e.key === null || Object.values(KEYS).includes(e.key)) { loadAll(); renderProtocolChecks(); render(); }
