@@ -128,6 +128,7 @@ tbody tr:last-child > * { border-bottom: 0; }
 th { font-weight: 400; color: var(--text-2); }
 thead th { padding-top: var(--s2); padding-bottom: var(--s2); color: var(--text-3); font-size: var(--text-xs); }
 .diff-table { table-layout: fixed; }
+.compare .panel-foot { border-top: 1px solid var(--border); }
 .diff-table th:first-child { width: 27%; }
 .diff-table .is-diff { background: color-mix(in srgb, var(--mismatch) 7%, transparent); }
 .diff-table .is-diff .value { color: var(--mismatch); font-weight: 600; }
@@ -141,7 +142,6 @@ main > *, .columns > * { min-width: 0; }
 .facts dt { color: var(--text-2); }
 .facts dd { font-weight: 500; }
 .facts .is-empty { color: var(--text-3); font-weight: 400; }
-#network > div:last-child { border-bottom: 0; }
 .note { display: block; color: var(--text-3); font: 400 var(--text-xs)/1.6 var(--font-sans); }
 .note.warn { color: var(--mismatch); }
 .note.ok { color: var(--match); }
@@ -256,6 +256,7 @@ dialog h2 { margin-bottom: var(--s4); font-size: var(--text-lg); font-weight: 60
     <section class="panel" aria-labelledby="h-net">
       <div class="panel-head"><h2 id="h-net"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg>ネットワーク情報</h2></div>
       <dl id="network" class="facts"></dl>
+      <p class="panel-foot">Wi-Fiや回線を切り替えても、結果は自動で更新されません。「再取得」を押してください。</p>
     </section>
     <section class="panel" aria-labelledby="h-sec">
       <div class="panel-head"><h2 id="h-sec"><svg class="icon" aria-hidden="true"><use href="#i-shield-check"/></svg>DNSとTLSの状態</h2></div>
@@ -293,7 +294,7 @@ dialog h2 { margin-bottom: var(--s4); font-size: var(--text-lg); font-weight: 60
     <h2 id="h-note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>この結果でわかること、わからないこと</h2>
     <ul>
       <li>登録済みの接続情報との差分を示すツールです。一致していても、アクセスポイントが本物であることや安全であることは保証しません。</li>
-      <li>偽のアクセスポイントでも、同じ事業者の回線を使っていれば一致します。VPNや回線の切り替えだけで不一致になることもあります。</li>
+      <li>偽のアクセスポイントでも、登録した条件に合う回線を使っていれば一致します。VPNや回線の切り替えだけで不一致になることもあります。</li>
       <li>NextDNSとTLSの結果は、このブラウザによるテスト通信だけを観測したものです。他のアプリやサイトの通信については判断できません。</li>
       <li>診断時に api.ip.sb、test.nextdns.io、www.tlsversion.com へ接続します。各サービスには、通信元IPアドレスやブラウザの種類などが伝わります。</li>
       <li>表示用のフォントをGoogle Fontsから読み込みます。Googleにも通信元IPアドレスなどが伝わります。読み込めない場合は端末のフォントで表示します。</li>
@@ -771,7 +772,7 @@ function render() {
 
 function verdictText(ev) {
   const names = ev.matched.map(p => p.name).join('、');
-  if (ev.state === 'match') return ['登録情報と一致', names, 'いまいる場所のプロファイル名と同じか確かめてください。名前が違えば、普段と異なる接続です。'];
+  if (ev.state === 'match') return ['登録情報と一致', names, '表示されたプロファイルが、いまいる場所で使うものか確かめてください。別の場所で登録したプロファイルに一致することもあります。'];
   if (ev.state === 'mismatch') return ['登録情報と不一致', '', '登録済みのどのプロファイルとも一致しません。接続先を確かめてください。VPN、テザリング、回線の切り替えでも不一致になります。'];
   if (ev.state === 'ambiguous') return ['複数のプロファイルに一致', names, 'どのネットワークかを1つに特定できません。CIDRを設定すると絞り込める場合があります。'];
   if (ev.reason === 'no-profiles') return ['比べる登録がありません', '', '信頼できるネットワークに接続していることを確かめてから、この接続を登録してください。次回から差分を確認できます。'];
@@ -817,7 +818,8 @@ function renderCompare(geo, ev) {
       h('tbody', null, compareRows(p, geo).map(r => h('tr', { class: r.result === 'diff' ? 'is-diff' : '' },
         h('th', { scope: 'row' }, r.label),
         h('td', null, h('span', { class: `value ${r.mono ? 'mono' : ''}` }, r.registered || 'なし')),
-        h('td', null, h('span', { class: `value ${r.mono ? 'mono' : ''}` }, r.current || '取得不可'), h('span', { class: 'result' }, labels[r.result] + (r.extra ? `（${r.extra}）` : ''))))))));
+        h('td', null, h('span', { class: `value ${r.mono ? 'mono' : ''}` }, r.current || '取得不可'), h('span', { class: 'result' }, labels[r.result] + (r.extra ? `（${r.extra}）` : ''))))))),
+    h('p', { class: 'panel-foot' }, '照合に使うのは、ASN（ネットワークを識別する番号）とCIDR（IPアドレスの範囲）です。CIDRは登録している場合だけ確認します。ISPとCountryの違いは照合結果に影響しません。'));
   if (hadFocus) $('compare-select').focus();
 }
 
@@ -983,7 +985,7 @@ async function importFile(file) {
     apply([...profiles.map(p => byId.get(p.id) || p), ...incoming.filter(p => !existing.has(p.id))]);
   }]];
   if (profiles.length) actions.push(['すべて置き換え', () => apply(incoming)]);
-  confirmDialog('プロファイルをインポート', `${incoming.map(p => `「${p.name}」`).join('、')}\n\n新規${incoming.length - updates}件、更新${updates}件です。読み込んだ接続情報は信頼済みとして照合に使われます。`, actions);
+  confirmDialog('プロファイルをインポート', `${incoming.map(p => `「${p.name}」`).join('、')}\n\n新規${incoming.length - updates}件、更新${updates}件です。読み込んだ接続情報は信頼済みとして照合に使われます。\n\n${profiles.length ? '追加・更新: 同じIDのプロファイルを更新し、それ以外を追加します。名前が同じでも、IDが違えば別のプロファイルになります。\nすべて置き換え: 登録済みのプロファイルをすべて削除し、ファイルの内容に置き換えます。元に戻せません。' : ''}`, actions);
 }
 
 function exportFile() {
