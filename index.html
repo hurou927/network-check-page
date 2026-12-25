@@ -264,6 +264,7 @@ dialog h2 { margin-bottom: var(--s4); font-size: var(--text-lg); font-weight: 60
       <fieldset>
         <legend>期待するDNS Protocol</legend>
         <div class="checks" id="protocol-checks"></div>
+        <p class="hint">選んだ方式と、テストで観測したDNS Protocolを比べます。ブラウザや端末のDNS設定は変わりません。</p>
       </fieldset>
       <p class="panel-foot">このブラウザのテスト通信で観測した結果です。照合結果には影響しません。</p>
     </section>
@@ -298,7 +299,7 @@ dialog h2 { margin-bottom: var(--s4); font-size: var(--text-lg); font-weight: 60
       <li>NextDNSとTLSの結果は、このブラウザによるテスト通信だけを観測したものです。他のアプリやサイトの通信については判断できません。</li>
       <li>診断時に api.ip.sb、test.nextdns.io、www.tlsversion.com へ接続します。各サービスには、通信元IPアドレスやブラウザの種類などが伝わります。</li>
       <li>表示用のフォントをGoogle Fontsから読み込みます。Googleにも通信元IPアドレスなどが伝わります。読み込めない場合は端末のフォントで表示します。</li>
-      <li>プロファイルと履歴はこのブラウザのlocalStorageにだけ保存し、外部へ送信しません。アクセス解析も使っていません。</li>
+      <li>プロファイルと履歴はこのブラウザの保存領域（localStorage）にだけ保存し、外部へ送信しません。アクセス解析も使っていません。</li>
     </ul>
   </section>
 </main>
@@ -308,11 +309,11 @@ dialog h2 { margin-bottom: var(--s4); font-size: var(--text-lg); font-weight: 60
     <h2 id="editor-title"></h2>
     <div id="editor-callout" class="callout" hidden></div>
     <div class="field"><label for="f-name">名前</label><input id="f-name" type="text" maxlength="80" autocomplete="off" placeholder="自宅Wi-Fi"></div>
-    <div class="field"><label for="f-asns">許可するASN</label><textarea class="code" id="f-asns" rows="2" placeholder="AS2527" aria-describedby="hint-asns"></textarea><p class="hint" id="hint-asns">複数ある場合は改行かカンマで区切ります。</p></div>
+    <div class="field"><label for="f-asns">許可するASN</label><textarea class="code" id="f-asns" rows="2" placeholder="AS2527" aria-describedby="hint-asns"></textarea><p class="hint" id="hint-asns">このASNなら一致とみなします。通信の許可や拒否は行いません。複数ある場合は改行かカンマで区切ります。</p></div>
     <div class="field"><label for="f-cidrs">許可するCIDR（任意）</label><textarea class="code" id="f-cidrs" rows="2" placeholder="203.0.113.0/24" aria-describedby="hint-cidrs"></textarea><p class="hint" id="hint-cidrs"></p></div>
     <div class="field"><label for="f-isps">ISP（補助情報、1行に1つ）</label><textarea id="f-isps" rows="2"></textarea></div>
-    <div class="field"><label for="f-countries">Country（補助情報、2文字の国コード）</label><input class="code" id="f-countries" type="text" autocomplete="off" placeholder="JP"></div>
-    <div class="field"><label for="f-nextdns">期待するNextDNS Profile ID（任意）</label><input class="code" id="f-nextdns" type="text" maxlength="64" autocomplete="off" aria-describedby="hint-nextdns"><p class="hint" id="hint-nextdns">テスト結果に表示される「fp」で始まる値を入力します。NextDNSの管理画面に出る設定IDとは別の値です。</p><button id="use-nextdns" type="button">現在の値を入力</button></div>
+    <div class="field"><label for="f-countries">Country（補助情報、2文字の国コード）</label><input class="code" id="f-countries" type="text" autocomplete="off" placeholder="JP" aria-describedby="hint-countries"><p class="hint" id="hint-countries">複数ある場合はカンマで区切ります。</p></div>
+    <div class="field"><label for="f-nextdns">期待するNextDNS Profile ID（任意）</label><input class="code" id="f-nextdns" type="text" maxlength="64" autocomplete="off" aria-describedby="hint-nextdns"><p class="hint" id="hint-nextdns">「DNSとTLSの状態」のProfile IDに表示される値を入力します。通常は「fp」で始まります。NextDNSの管理画面に出る設定IDとは別の値です。</p><button id="use-nextdns" type="button">現在の値を入力</button></div>
     <p id="editor-error" class="error" role="alert"></p>
     <div class="actions"><button class="primary" type="submit">保存</button><button type="button" data-close>キャンセル</button></div>
   </form>
@@ -536,14 +537,15 @@ function readStore(key, fallback) {
     raw = localStorage.getItem(key);
     return raw === null ? fallback : JSON.parse(raw);
   } catch {
-    if (raw === null) warnings.add('localStorageを利用できないため、プロファイルと履歴を保存できません。');
+    if (raw === null) warnings.add('ブラウザの保存領域（localStorage）を利用できないため、プロファイルと履歴を保存できません。');
     else backupBroken(key, raw);
     return fallback;
   }
 }
 function backupBroken(key, raw) {
-  try { localStorage.setItem(`${key}.broken`, raw); } catch { /* 退避できなくても診断は続ける */ }
-  warnings.add(`保存データの一部を読み取れませんでした。元のデータはlocalStorageの「${key}.broken」に残しています。`);
+  let saved = true;
+  try { localStorage.setItem(`${key}.broken`, raw); } catch { saved = false; }
+  warnings.add(`保存データの一部を読み取れませんでした。${saved ? `元のデータのコピーを、ブラウザの保存領域（localStorage）の「${key}.broken」に保存しました。` : '元のデータのコピーも保存できませんでした。'}`);
 }
 function writeStore(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); return true; }
@@ -775,10 +777,10 @@ function verdictText(ev) {
   if (ev.state === 'match') return ['登録情報と一致', names, '表示されたプロファイルが、いまいる場所で使うものか確かめてください。別の場所で登録したプロファイルに一致することもあります。'];
   if (ev.state === 'mismatch') return ['登録情報と不一致', '', '登録済みのどのプロファイルとも一致しません。接続先を確かめてください。VPN、テザリング、回線の切り替えでも不一致になります。'];
   if (ev.state === 'ambiguous') return ['複数のプロファイルに一致', names, 'どのネットワークかを1つに特定できません。CIDRを設定すると絞り込める場合があります。'];
-  if (ev.reason === 'no-profiles') return ['比べる登録がありません', '', '信頼できるネットワークに接続していることを確かめてから、この接続を登録してください。次回から差分を確認できます。'];
-  if (ev.reason === 'no-ip') return ['照合できません', '', 'IPアドレスを取得できず、CIDRを確認できませんでした。異常を示すものではありません。'];
+  if (ev.reason === 'no-profiles') return ['比較する接続情報がありません', '', '信頼できるネットワークに接続していることを確かめてから、「この接続を登録」を押してください。保存した接続情報をプロファイルと呼び、次回から現在の接続と比べます。'];
+  if (ev.reason === 'no-ip') return ['照合できません', '', 'IPアドレスを取得できず、CIDRを確認できませんでした。登録情報と不一致だったわけではありません。'];
   const failed = results.geo.status === 'error';
-  return ['照合できません', '', failed ? `接続情報の取得に失敗しました。${results.geo.message}。異常を示すものではありません。` : '取得した情報にASNが含まれていません。異常を示すものではありません。'];
+  return ['照合できません', '', failed ? `接続情報の取得に失敗しました。${results.geo.message}。登録情報と不一致だったわけではありません。インターネットに接続できることを確かめてから「再取得」を押してください。` : '取得した情報にASNが含まれていません。登録情報と不一致だったわけではありません。'];
 }
 
 function renderVerdict() {
@@ -819,7 +821,7 @@ function renderCompare(geo, ev) {
         h('th', { scope: 'row' }, r.label),
         h('td', null, h('span', { class: `value ${r.mono ? 'mono' : ''}` }, r.registered || 'なし')),
         h('td', null, h('span', { class: `value ${r.mono ? 'mono' : ''}` }, r.current || '取得不可'), h('span', { class: 'result' }, labels[r.result] + (r.extra ? `（${r.extra}）` : ''))))))),
-    h('p', { class: 'panel-foot' }, '照合に使うのは、ASN（ネットワークを識別する番号）とCIDR（IPアドレスの範囲）です。CIDRは登録している場合だけ確認します。ISPとCountryの違いは照合結果に影響しません。'));
+    h('p', { class: 'panel-foot' }, '照合に使うのは、ASN（ネットワークを識別する番号）とCIDR（IPアドレスの範囲）です。CIDRは登録している場合だけ確認します。ISPとCountryの違いは照合結果に影響しません。ここで選んだプロファイルは、この表にだけ反映されます。'));
   if (hadFocus) $('compare-select').focus();
 }
 
@@ -868,7 +870,10 @@ function renderProfiles() {
   const geo = currentGeo(), canAdd = !!geo && geo.asn !== null;
   $('export').disabled = !profiles.length;
   if (!profiles.length) {
-    $('profiles').replaceChildren(h('p', { class: 'empty' }, 'プロファイルはまだありません。自宅やオフィスなど、信頼できるネットワークに接続しているときに「この接続を登録」を押してください。'));
+    const guide = canAdd ? '自宅やオフィスなど、信頼できるネットワークに接続しているときに「この接続を登録」を押してください。'
+      : results.geo.status === 'loading' ? '接続情報を確認しています。'
+      : 'ASNを取得できないため、この接続を登録できません。「再取得」を試すか、「手入力で作成」を選んでください。';
+    $('profiles').replaceChildren(h('p', { class: 'empty' }, `プロファイルはまだありません。${guide}`));
     return;
   }
   $('profiles').replaceChildren(h('ul', null, profiles.map(p => h('li', { class: 'profile' },
@@ -876,7 +881,7 @@ function renderProfiles() {
       h('h3', null, p.name, checkProfile(p, geo) === 'match' ? h('span', { class: 'now' }, '現在の接続と一致') : null),
       h('dl', { class: 'meta' }, [
         ['ASN', p.asns.map(a => `AS${a}`).join('、'), 'mono'], ['CIDR', p.cidrs.join('、'), 'mono'],
-        ['ISP', p.isps.join('、')], ['Country', p.countries.join('、')], ['NextDNS ID', p.nextdnsProfileId, 'mono'],
+        ['ISP', p.isps.join('、')], ['Country', p.countries.join('、')], ['NextDNS Profile ID', p.nextdnsProfileId, 'mono'],
       ].filter(m => m[1]).map(([k, v, c]) => h('div', null, h('dt', null, k), h('dd', { class: c }, v)))),
       h('p', { class: 'hint' }, `作成 ${formatDate(p.createdAt)}、更新 ${formatDate(p.updatedAt)}`)),
     h('div', { class: 'actions' },
@@ -889,7 +894,7 @@ function renderProfiles() {
 
 function renderHistory() {
   $('clear-history').hidden = !history.length;
-  if (!history.length) { $('history').replaceChildren(h('p', { class: 'empty' }, '診断が終わると、ここに結果が残ります。')); return; }
+  if (!history.length) { $('history').replaceChildren(h('p', { class: 'empty' }, '診断が終わるたびに、結果を自動で記録します。')); return; }
   const heads = ['日時', '照合結果', 'プロファイル', 'ASN', 'ISP', 'NextDNS', 'TLS'];
   const shown = showAllHistory ? history : history.slice(0, HISTORY_PREVIEW);
   $('history').replaceChildren(
@@ -900,7 +905,7 @@ function renderHistory() {
           .map((v, i) => h('td', { 'data-label': heads[i], class: [0, 3, 6].includes(i) ? 'mono' : '' }, h('span', null, v))))))),
     history.length > HISTORY_PREVIEW ? h('div', { class: 'history-more' }, h('button', { class: 'ghost', type: 'button', onclick: () => { showAllHistory = !showAllHistory; renderHistory(); } },
       showAllHistory ? `最新${HISTORY_PREVIEW}件だけ表示` : `${history.length}件すべて表示`)) : '',
-    h('p', { class: 'panel-foot' }, `最新${HISTORY_LIMIT}件まで保存します。`));
+    h('p', { class: 'panel-foot' }, `診断のたびに自動で記録し、最新${HISTORY_LIMIT}件まで保存します。`));
 }
 
 /* ---------- ダイアログ ---------- */
@@ -929,14 +934,14 @@ function openEditor({ profile = null, fromCurrent = false, addCurrent = false } 
   }
   $('editor-title').textContent = profile ? `「${profile.name}」を編集` : 'プロファイルを作成';
   $('editor-callout').hidden = !(fromCurrent || addCurrent);
-  $('editor-callout').textContent = `${added.length ? `現在の接続から ${added.join('、')} を入力しました。` : '現在の接続のASN、ISP、Countryは登録済みです。'}本来のネットワークに接続していると確かめられる場合だけ保存してください。CIDRは自動で入力しません。`;
+  $('editor-callout').textContent = `${added.length ? `現在の接続から ${added.join('、')} を入力しました。` : '今回取得できた項目は、すべて登録済みです。'}登録したいネットワークに接続していることを確かめてから保存してください。CIDRは自動で入力しません。`;
   $('f-name').value = v.name;
   $('f-asns').value = v.asns.map(a => `AS${a}`).join('\n');
   $('f-cidrs').value = v.cidrs.join('\n');
   $('f-isps').value = v.isps.join('\n');
   $('f-countries').value = v.countries.join(', ');
   $('f-nextdns').value = v.nextdnsProfileId || '';
-  $('hint-cidrs').textContent = `設定すると、ASNに加えてグローバルIPアドレスも確認します。192.168.x.xなどのLAN側アドレスは使えません。${geo && geo.ip ? `現在のIPアドレス: ${geo.ip}` : ''}`;
+  $('hint-cidrs').textContent = `設定すると、ASNに加えてグローバルIPアドレスも確認します。複数ある場合は改行かカンマで区切ります。192.168.x.xなど、家庭や社内のネットワークで使うIPアドレスは照合に適しません。${geo && geo.ip ? `現在のIPアドレス: ${geo.ip}` : ''}`;
   $('use-nextdns').hidden = !(results.dns.status === 'ok' && results.dns.data.profile);
   $('editor-error').textContent = '';
   $('editor').showModal();
@@ -971,7 +976,7 @@ async function importFile(file) {
   if (!errors.length && !incoming.length) errors.push('プロファイルが含まれていません。');
   if (errors.length) {
     const more = errors.length > 8 ? `\nほか${errors.length - 8}件` : '';
-    confirmDialog('インポートできません', `${errors.slice(0, 8).join('\n')}${more}\n\n登録済みのプロファイルは変更していません。`, []);
+    confirmDialog('インポートできません', `${errors.slice(0, 8).join('\n')}${more}\n\nこのツールでエクスポートしたJSONファイルを選んでください。登録済みのプロファイルは変更していません。`, []);
     return;
   }
   const byId = new Map(incoming.map(p => [p.id, p]));
