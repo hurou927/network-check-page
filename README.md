@@ -35,6 +35,8 @@ localStorageはオリジンごとに分かれます。ローカルで登録し�
 3. **Source** で **Deploy from a branch** を選ぶ。
 4. ブランチに `main`、フォルダに `/ (root)` を選んで保存する。
 
+`.nojekyll` は、GitHub PagesのJekyll処理を省き、ファイルをそのまま配信するための空ファイルです。
+
 `https://<ユーザー名>.github.io/<リポジトリ名>/` で公開されます。同じユーザーのGitHub Pagesは1つのオリジンを共有するため、ほかのリポジトリのページからもlocalStorageを読み取れます。信頼できないコードを同じオリジンで公開しないでください。
 
 ## 利用する外部サービス
