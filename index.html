@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 接続先を診断用APIとWebフォントだけに限定し、Trusted Typesで文字列からのHTML生成を禁止する -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; connect-src https://api.ip.sb https://*.test.nextdns.io https://www.tlsversion.com; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="登録済みのネットワーク情報と現在の接続を比べ、差分を表示します。">
+<title>Network Checker</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke='%237286f0' stroke-width='3'%3E%3Ccircle cx='12' cy='16' r='9'/%3E%3Ccircle cx='20' cy='16' r='9'/%3E%3C/svg%3E">
+<style>
+/* デザイントークン。緑や赤は「安全」「危険」を連想させるため、判定色には使わない */
+:root {
+  --bg: #fafafb; --surface: #ffffff; --surface-2: #f3f4f6; --border: #e5e6eb; --border-strong: #cfd1d9;
+  --text: #1a1b21; --text-2: #565964; --text-3: #6b6e7a;
+  --match: #3f56cc; --mismatch: #ad430c; --ambiguous: #7640b0; --unknown: #666975;
+  --primary: #1f2027; --primary-hover: #383a44; --on-primary: #ffffff; --focus: #3f56cc;
+  --shadow: 0 16px 48px rgb(20 22 34 / .18);
+
+  --font-sans: Inter, "LINE Seed JP", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", Meiryo, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "LINE Seed JP", ui-monospace, Menlo, Consolas, "Hiragino Sans", monospace;
+  --text-xs: .75rem; --text-sm: .8125rem; --text-md: .875rem; --text-lg: 1rem;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 40px;
+  --r-control: 6px; --r-panel: 10px; --r-dialog: 12px;
+  --control: 32px; --ease: cubic-bezier(.2, .8, .2, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d0e12; --surface: #14151a; --surface-2: #1d1f26; --border: #24262e; --border-strong: #3a3d49;
+    --text: #ecedf1; --text-2: #a6a9b5; --text-3: #8b8e9b;
+    --match: #93a6ff; --mismatch: #f0a270; --ambiguous: #c6a5f4; --unknown: #9699a6;
+    --primary: #e9eaef; --primary-hover: #ffffff; --on-primary: #14151a; --focus: #93a6ff;
+    --shadow: 0 16px 56px rgb(0 0 0 / .6);
+  }
+}
+@media (pointer: coarse) { :root { --control: 44px; } }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 400 var(--text-md)/1.65 var(--font-sans); font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere; -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, p, dl, dd, ul { margin: 0; }
+ul { padding: 0; list-style: none; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 0 var(--s4); }
+.mono { font-family: var(--font-mono); font-size: .94em; }
+.muted { color: var(--text-3); }
+.small { font-size: var(--text-sm); }
+.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+button, select, input, textarea { font: inherit; color: inherit; }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: var(--control); padding: 0 var(--s3); border: 1px solid var(--border); border-radius: var(--r-control);
+  background: var(--surface); font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color .12s, border-color .12s, color .12s;
+}
+button:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border-strong); }
+button.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+button.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
+button.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+button.ghost:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+button.square { width: var(--control); padding: 0; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+kbd {
+  min-width: 18px; padding: 0 4px; border: 1px solid var(--border-strong); border-radius: 4px;
+  font: 500 .6875rem/16px var(--font-mono); text-align: center; color: var(--text-3);
+}
+@media (pointer: coarse) { kbd { display: none; } }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+
+.topbar { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--border); }
+.topbar .wrap { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 52px; }
+.brand { display: flex; align-items: center; gap: var(--s2); font-size: var(--text-md); font-weight: 600; white-space: nowrap; }
+.topbar-side { display: flex; align-items: center; gap: var(--s3); }
+.checked-at { font-size: var(--text-xs); color: var(--text-3); text-align: right; }
+.is-running .icon { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.verdict { --tone: var(--unknown); padding: var(--s6) 0 var(--s5); }
+.verdict[data-state=match] { --tone: var(--match); }
+.verdict[data-state=mismatch] { --tone: var(--mismatch); }
+.verdict[data-state=ambiguous] { --tone: var(--ambiguous); }
+.verdict-main { display: grid; gap: var(--s5); }
+
+/* 輪郭の円は登録情報、塗りの円は現在の接続。重なり方で照合結果を表す */
+.mark { width: 128px; height: 72px; color: var(--tone); overflow: visible; }
+.mark circle { stroke: currentColor; stroke-width: 1.5; fill: none; transition: transform .5s var(--ease), opacity .3s; }
+.mark .current { fill: currentColor; fill-opacity: .16; }
+.mark .extra { opacity: 0; }
+.mark .registered { transform: translateX(-16px); }
+.mark .current { transform: translateX(16px); }
+[data-state=checking] .mark circle, [data-state=unknown] .mark .registered { stroke-dasharray: 3 4; }
+[data-state=match] .mark .registered, [data-state=match] .mark .current,
+[data-state=ambiguous] .mark .current { transform: none; }
+[data-state=mismatch] .mark .registered { transform: translateX(-30px); }
+[data-state=mismatch] .mark .current { transform: translateX(34px); }
+[data-state=ambiguous] .mark .registered { transform: translateX(-26px); }
+[data-state=ambiguous] .mark .extra { transform: translateX(26px); opacity: 1; }
+
+.state-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+.state-text { font-size: clamp(1.625rem, 6vw, 2.25rem); line-height: 1.3; font-weight: 700; letter-spacing: -.015em; }
+.state-tag { padding: 1px 8px; border: 1px solid var(--tone); border-radius: 99px; color: var(--tone); font-size: var(--text-xs); font-weight: 600; }
+.state-names { margin-top: var(--s1); color: var(--tone); font-size: clamp(1.125rem, 4vw, 1.375rem); font-weight: 700; line-height: 1.5; }
+.state-detail { max-width: 44em; margin: var(--s2) 0 var(--s4); color: var(--text-2); }
+
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-panel); overflow: hidden; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); min-height: 48px; padding: var(--s2) var(--s4); border-bottom: 1px solid var(--border); }
+.panel h2 { display: flex; align-items: center; gap: var(--s2); font-size: var(--text-md); font-weight: 600; }
+.panel h2 .icon { color: var(--text-3); }
+.panel-foot { padding: var(--s3) var(--s4); color: var(--text-3); font-size: var(--text-xs); }
+.compare { margin-top: var(--s5); }
+.compare label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); color: var(--text-2); font-size: var(--text-sm); }
+
+select, input[type=text], textarea { max-width: 100%; min-height: var(--control); padding: 5px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--surface); }
+/* iOSは16px未満の入力欄で画面を拡大するため、タッチ端末では16pxにする */
+@media (pointer: coarse) { select, input[type=text], textarea { font-size: 16px !important; } }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 10px var(--s4); border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+tbody tr:last-child > * { border-bottom: 0; }
+th { font-weight: 400; color: var(--text-2); }
+thead th { padding-top: var(--s2); padding-bottom: var(--s2); color: var(--text-3); font-size: var(--text-xs); }
+.diff-table { table-layout: fixed; }
+.diff-table th:first-child { width: 27%; }
+.diff-table .is-diff { background: color-mix(in srgb, var(--mismatch) 7%, transparent); }
+.diff-table .is-diff .value { color: var(--mismatch); font-weight: 600; }
+.result { display: block; color: var(--text-3); font-size: var(--text-xs); }
+.is-diff .result { color: var(--mismatch); }
+
+main { display: grid; gap: var(--s4); padding-bottom: 64px; }
+main > *, .columns > * { min-width: 0; }
+.columns { display: grid; gap: var(--s4); align-items: start; }
+.facts > div { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: var(--s3); padding: 9px var(--s4); border-bottom: 1px solid var(--border); }
+.facts dt { color: var(--text-2); }
+.facts dd { font-weight: 500; }
+.facts .is-empty { color: var(--text-3); font-weight: 400; }
+#network > div:last-child { border-bottom: 0; }
+.note { display: block; color: var(--text-3); font: 400 var(--text-xs)/1.6 var(--font-sans); }
+.note.warn { color: var(--mismatch); }
+.note.ok { color: var(--match); }
+fieldset { min-width: 0; margin: 0; padding: var(--s3) var(--s4); border: 0; border-bottom: 1px solid var(--border); }
+legend { float: left; width: 100%; padding: 0; color: var(--text-2); }
+.checks { clear: both; display: flex; flex-wrap: wrap; gap: 0 var(--s4); }
+.checks label { display: flex; align-items: center; gap: 6px; min-height: var(--control); font-family: var(--font-mono); font-size: var(--text-sm); }
+.checks input { width: 16px; height: 16px; margin: 0; accent-color: var(--match); }
+
+.profile { display: grid; gap: var(--s3); padding: var(--s4); border-bottom: 1px solid var(--border); }
+.profile:last-child { border-bottom: 0; }
+.profile h3 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); font-size: var(--text-md); font-weight: 600; }
+.now { padding: 0 7px; border-radius: 99px; background: color-mix(in srgb, var(--match) 13%, transparent); color: var(--match); font-size: var(--text-xs); font-weight: 500; }
+.meta { display: grid; gap: 2px; margin: 6px 0; font-size: var(--text-sm); }
+.meta > div { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: var(--s2); }
+.meta dt { color: var(--text-3); }
+.empty { padding: var(--s5) var(--s4); color: var(--text-2); }
+.history-more { padding: var(--s2) var(--s2) 0; border-top: 1px solid var(--border); }
+.notice { margin-top: var(--s4); padding: 0 var(--s4); color: var(--text-2); font-size: var(--text-sm); }
+.notice h2 { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s2); color: var(--text); font-size: var(--text-md); font-weight: 600; }
+.notice ul { max-width: 62em; padding-left: 1.3em; list-style: disc; }
+.notice li + li { margin-top: var(--s1); }
+#banner { margin-bottom: var(--s5); padding: var(--s3) var(--s4); border: 1px solid var(--mismatch); border-radius: var(--r-panel); font-size: var(--text-sm); }
+
+dialog { width: min(540px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; padding: var(--s5); border: 1px solid var(--border-strong); border-radius: var(--r-dialog); background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+dialog::backdrop { background: rgb(8 9 13 / .5); }
+dialog h2 { margin-bottom: var(--s4); font-size: var(--text-lg); font-weight: 600; line-height: 1.5; }
+.confirm-body { margin-bottom: var(--s5); color: var(--text-2); white-space: pre-line; }
+.field { margin-bottom: var(--s4); }
+.field > label { display: block; margin-bottom: var(--s1); font-size: var(--text-sm); font-weight: 500; }
+.field input, .field textarea { display: block; width: 100%; }
+.field textarea { resize: vertical; }
+.field .code { font-family: var(--font-mono); font-size: var(--text-sm); }
+.hint { margin-top: var(--s1); color: var(--text-3); font-size: var(--text-xs); }
+.field button { margin-top: var(--s1); }
+.error { color: var(--mismatch); font-size: var(--text-sm); white-space: pre-line; }
+.error:not(:empty) { margin-bottom: var(--s4); }
+.callout { margin-bottom: var(--s4); padding: var(--s3); border-radius: var(--r-control); background: var(--surface-2); color: var(--text-2); font-size: var(--text-sm); }
+::placeholder { color: var(--text-3); opacity: .8; }
+#toast { position: fixed; left: 50%; bottom: var(--s5); z-index: 5; width: max-content; max-width: calc(100vw - 32px); padding: 9px var(--s4); transform: translateX(-50%); border: 1px solid var(--border-strong); border-radius: var(--r-panel); background: var(--surface); box-shadow: var(--shadow); font-size: var(--text-sm); }
+
+@media (min-width: 760px) {
+  .wrap { padding: 0 var(--s5); }
+  .verdict { padding-top: 56px; }
+  .verdict-main { grid-template-columns: 168px minmax(0, 1fr); gap: var(--s6); }
+  .mark { width: 168px; height: 95px; }
+  .columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .profile { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+}
+@media (max-width: 759px) {
+  .checked-at .long { display: none; }
+  .history thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .history table, .history tbody, .history tr { display: block; }
+  .history tr { padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .history tbody tr:last-child { border-bottom: 0; }
+  .history td { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: var(--s3); padding: 1px var(--s4); border: 0; }
+  .history td::before { content: attr(data-label); color: var(--text-3); font-family: var(--font-sans); }
+  .diff-table th, .diff-table td { padding-left: 10px; padding-right: 10px; }
+}
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<!-- Icons: Lucide 1.96.0 (ISC License) https://lucide.dev/license -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" /></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="M12 5v14" /></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 3v12" /> <path d="m17 8-5-5-5 5" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 15V3" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <path d="m7 10 5 5 5-5" /></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /> <path d="m15 5 4 4" /></symbol>
+  <symbol id="i-trash-2" viewBox="0 0 24 24"><path d="M10 11v6" /> <path d="M14 11v6" /> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /> <path d="M3 6h18" /> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /> <path d="M2 12h20" /></symbol>
+  <symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /> <path d="m9 12 2 2 4-4" /></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /> <path d="M3 3v5h5" /> <path d="M12 7v5l4 2" /></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /> <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /> <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M12 16v-4" /> <path d="M12 8h.01" /></symbol>
+  <symbol id="i-git-compare-arrows" viewBox="0 0 24 24"><circle cx="5" cy="6" r="3" /> <path d="M12 6h5a2 2 0 0 1 2 2v7" /> <path d="m15 9-3-3 3-3" /> <circle cx="19" cy="18" r="3" /> <path d="M12 18H7a2 2 0 0 1-2-2V9" /> <path d="m9 15 3 3-3 3" /></symbol>
+</svg>
+
+<header class="topbar">
+  <div class="wrap">
+    <h1 class="brand"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="7"/><circle cx="15" cy="12" r="7"/></svg>Network Checker</h1>
+    <div class="topbar-side">
+      <span id="checked-at" class="checked-at"></span>
+      <button id="recheck" type="button" aria-keyshortcuts="R"><svg class="icon" aria-hidden="true"><use href="#i-refresh-cw"/></svg><span id="recheck-label">再取得</span><kbd aria-hidden="true">R</kbd></button>
+    </div>
+  </div>
+</header>
+
+<section id="verdict" class="verdict" data-state="checking" aria-label="ネットワーク照合結果">
+  <div class="wrap">
+    <div id="banner" hidden></div>
+    <div class="verdict-main">
+      <svg class="mark" viewBox="-64 -36 128 72" aria-hidden="true">
+        <circle class="registered" r="30"/><circle class="extra" r="30"/><circle class="current" r="23"/>
+      </svg>
+      <div>
+        <div role="status">
+          <div class="state-head"><p id="state-text" class="state-text">接続情報を確認中</p><span id="state-tag" class="state-tag" hidden></span></div>
+          <p id="state-names" class="state-names" hidden></p>
+          <p id="state-detail" class="state-detail"></p>
+        </div>
+        <button id="register" class="primary" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>この接続を登録</button>
+      </div>
+    </div>
+    <div id="compare" class="panel compare" hidden></div>
+  </div>
+</section>
+
+<main class="wrap">
+  <div class="columns">
+    <section class="panel" aria-labelledby="h-net">
+      <div class="panel-head"><h2 id="h-net"><svg class="icon" aria-hidden="true"><use href="#i-globe"/></svg>ネットワーク情報</h2></div>
+      <dl id="network" class="facts"></dl>
+    </section>
+    <section class="panel" aria-labelledby="h-sec">
+      <div class="panel-head"><h2 id="h-sec"><svg class="icon" aria-hidden="true"><use href="#i-shield-check"/></svg>DNSとTLSの状態</h2></div>
+      <dl id="security" class="facts"></dl>
+      <fieldset>
+        <legend>期待するDNS Protocol</legend>
+        <div class="checks" id="protocol-checks"></div>
+      </fieldset>
+      <p class="panel-foot">このブラウザのテスト通信で観測した結果です。照合結果には影響しません。</p>
+    </section>
+  </div>
+
+  <section class="panel" aria-labelledby="h-prof">
+    <div class="panel-head">
+      <h2 id="h-prof"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>ネットワークプロファイル</h2>
+      <div class="actions">
+        <button id="import" class="ghost" type="button"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>インポート</button>
+        <button id="export" class="ghost" type="button"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>エクスポート</button>
+        <button id="new-profile" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>手入力で作成</button>
+        <input id="import-file" type="file" accept="application/json,.json" hidden>
+      </div>
+    </div>
+    <div id="profiles"></div>
+  </section>
+
+  <section class="panel history" aria-labelledby="h-hist">
+    <div class="panel-head">
+      <h2 id="h-hist"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>接続履歴</h2>
+      <button id="clear-history" class="ghost" type="button"><svg class="icon" aria-hidden="true"><use href="#i-trash-2"/></svg>履歴を削除</button>
+    </div>
+    <div id="history"></div>
+  </section>
+
+  <section class="notice" aria-labelledby="h-note">
+    <h2 id="h-note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>この結果でわかること、わからないこと</h2>
+    <ul>
+      <li>登録済みの接続情報との差分を示すツールです。一致していても、アクセスポイントが本物であることや安全であることは保証しません。</li>
+      <li>偽のアクセスポイントでも、同じ事業者の回線を使っていれば一致します。VPNや回線の切り替えだけで不一致になることもあります。</li>
+      <li>NextDNSとTLSの結果は、このブラウザによるテスト通信だけを観測したものです。他のアプリやサイトの通信については判断できません。</li>
+      <li>診断時に api.ip.sb、test.nextdns.io、www.tlsversion.com へ接続します。各サービスには、通信元IPアドレスやブラウザの種類などが伝わります。</li>
+      <li>表示用のフォントをGoogle Fontsから読み込みます。Googleにも通信元IPアドレスなどが伝わります。読み込めない場合は端末のフォントで表示します。</li>
+      <li>プロファイルと履歴はこのブラウザのlocalStorageにだけ保存し、外部へ送信しません。アクセス解析も使っていません。</li>
+    </ul>
+  </section>
+</main>
+
+<dialog id="editor" aria-labelledby="editor-title">
+  <form id="editor-form" novalidate>
+    <h2 id="editor-title"></h2>
+    <div id="editor-callout" class="callout" hidden></div>
+    <div class="field"><label for="f-name">名前</label><input id="f-name" type="text" maxlength="80" autocomplete="off" placeholder="自宅Wi-Fi"></div>
+    <div class="field"><label for="f-asns">許可するASN</label><textarea class="code" id="f-asns" rows="2" placeholder="AS2527" aria-describedby="hint-asns"></textarea><p class="hint" id="hint-asns">複数ある場合は改行かカンマで区切ります。</p></div>
+    <div class="field"><label for="f-cidrs">許可するCIDR（任意）</label><textarea class="code" id="f-cidrs" rows="2" placeholder="203.0.113.0/24" aria-describedby="hint-cidrs"></textarea><p class="hint" id="hint-cidrs"></p></div>
+    <div class="field"><label for="f-isps">ISP（補助情報、1行に1つ）</label><textarea id="f-isps" rows="2"></textarea></div>
+    <div class="field"><label for="f-countries">Country（補助情報、2文字の国コード）</label><input class="code" id="f-countries" type="text" autocomplete="off" placeholder="JP"></div>
+    <div class="field"><label for="f-nextdns">期待するNextDNS Profile ID（任意）</label><input class="code" id="f-nextdns" type="text" maxlength="64" autocomplete="off" aria-describedby="hint-nextdns"><p class="hint" id="hint-nextdns">テスト結果に表示される「fp」で始まる値を入力します。NextDNSの管理画面に出る設定IDとは別の値です。</p><button id="use-nextdns" type="button">現在の値を入力</button></div>
+    <p id="editor-error" class="error" role="alert"></p>
+    <div class="actions"><button class="primary" type="submit">保存</button><button type="button" data-close>キャンセル</button></div>
+  </form>
+</dialog>
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-body" class="confirm-body"></p>
+  <div id="confirm-actions" class="actions"></div>
+</dialog>
+
+<div id="toast" role="status" hidden></div>
+
+<script>
+'use strict';
+
+/* ---------- 定数 ---------- */
+const TIMEOUT_MS = 8000;
+const HISTORY_LIMIT = 100;
+const HISTORY_PREVIEW = 10;
+const IMPORT_MAX_BYTES = 1024 * 1024;
+const MAX_PROFILES = 200;
+const MAX_LIST = 100;
+const KEYS = { profiles: 'networkChecker.profiles', history: 'networkChecker.history', settings: 'networkChecker.settings' };
+const ENCRYPTED_PROTOCOLS = ['DOH', 'DOH3', 'DOT', 'DOQ'];
+const PLAIN_PROTOCOLS = ['UDP', 'TCP'];
+const STATES = { match: '一致', mismatch: '不一致', unknown: '判定不可', ambiguous: '複数一致' };
+const STATE_EN = { match: 'Match', mismatch: 'Mismatch', unknown: 'Unknown', ambiguous: 'Ambiguous' };
+
+/* ---------- 汎用 ---------- */
+const $ = id => document.getElementById(id);
+
+// 外部由来の文字列は必ずテキストノードとして挿入する
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'onclick' || k === 'onchange') el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'checked' || k === 'selected') el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...children.flat().filter(c => c != null && c !== false));
+  return el;
+}
+
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg'), use = document.createElementNS(ns, 'use');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  use.setAttribute('href', `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+function text(v, max = 200) {
+  if (typeof v !== 'string') return null;
+  const s = v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').trim();
+  return s ? s.slice(0, max) : null;
+}
+const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const randomHex = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+const formatDate = iso => new Date(iso).toLocaleString('ja-JP', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const unique = list => [...new Set(list)];
+
+let toastTimer;
+function toast(message) {
+  $('toast').textContent = message;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5000);
+}
+
+/* ---------- IPアドレスとCIDR ---------- */
+function parseIPv4(s) {
+  const parts = s.split('.');
+  if (parts.length !== 4) return null;
+  let n = 0n;
+  for (const p of parts) {
+    if (!/^(0|[1-9]\d{0,2})$/.test(p) || Number(p) > 255) return null;
+    n = n * 256n + BigInt(p);
+  }
+  return n;
+}
+
+function parseIP(input) {
+  if (typeof input !== 'string' || input.length > 45) return null;
+  let s = input.trim().toLowerCase();
+  if (!s.includes(':')) {
+    const n = parseIPv4(s);
+    return n === null ? null : { version: 4, value: n };
+  }
+  if (s.includes('.')) {
+    const i = s.lastIndexOf(':');
+    const v4 = parseIPv4(s.slice(i + 1));
+    if (v4 === null) return null;
+    s = `${s.slice(0, i + 1)}${(v4 >> 16n).toString(16)}:${(v4 & 0xffffn).toString(16)}`;
+  }
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return null;
+  const groups = [...head, ...Array(missing).fill('0'), ...tail];
+  if (!groups.every(g => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  const value = groups.reduce((n, g) => (n << 16n) | BigInt('0x' + g), 0n);
+  // ::ffff:a.b.c.d はIPv4として扱う
+  if (value >> 32n === 0xffffn) return { version: 4, value: value & 0xffffffffn };
+  return { version: 6, value };
+}
+
+function parseCIDR(input) {
+  if (typeof input !== 'string') return null;
+  const m = /^([^/]+)\/(\d{1,3})$/.exec(input.trim());
+  if (!m) return null;
+  const ip = parseIP(m[1]);
+  if (!ip) return null;
+  const mapped = ip.version === 4 && m[1].includes(':');
+  const prefix = Number(m[2]) - (mapped ? 96 : 0);
+  const bits = ip.version === 4 ? 32 : 128;
+  // /0 は全アドレスに一致し、照合の意味がなくなるため受け付けない
+  if (prefix < 1 || prefix > bits) return null;
+  return { version: ip.version, value: ip.value, shift: BigInt(bits - prefix) };
+}
+
+function inCIDR(ipText, cidrText) {
+  const ip = parseIP(ipText), c = parseCIDR(cidrText);
+  return !!ip && !!c && ip.version === c.version && ip.value >> c.shift === c.value >> c.shift;
+}
+
+function parseASN(v) {
+  if (typeof v === 'string') {
+    const m = /^(?:AS)?(\d{1,10})$/i.exec(v.trim());
+    if (!m) return null;
+    v = Number(m[1]);
+  }
+  return Number.isInteger(v) && v >= 1 && v <= 4294967295 ? v : null;
+}
+
+/* ---------- プロファイルの検証（フォーム、インポート、読み込みで共用） ---------- */
+function validateProfile(raw) {
+  const errors = [];
+  if (!isObject(raw)) return { errors: ['プロファイルの形式が正しくありません。'] };
+
+  const list = (key, label, parse, message) => {
+    const src = raw[key] === undefined ? [] : raw[key];
+    if (!Array.isArray(src)) { errors.push(`${label}は配列で指定してください。`); return []; }
+    if (src.length > MAX_LIST) { errors.push(`${label}は${MAX_LIST}件までです。`); return []; }
+    const out = [];
+    for (const item of src) {
+      const v = parse(item);
+      if (v === null) errors.push(`${label}「${String(typeof item === 'object' ? '不正な値' : item).slice(0, 60)}」${message}`);
+      else out.push(v);
+    }
+    return unique(out);
+  };
+
+  const id = typeof raw.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.id) ? raw.id : null;
+  if (!id) errors.push('IDが正しくありません。');
+  const name = typeof raw.name === 'string' && raw.name.trim().length <= 80 ? text(raw.name, 80) : null;
+  if (!name) errors.push('名前を1〜80文字で入力してください。');
+  const asns = list('asns', 'ASN', parseASN, 'は正しくありません。例: AS2527');
+  if (Array.isArray(raw.asns) ? raw.asns.length === 0 : raw.asns === undefined) errors.push('ASNを1つ以上入力してください。');
+  const cidrs = list('cidrs', 'CIDR', v => parseCIDR(v) ? v.trim().toLowerCase() : null, 'は正しくありません。例: 203.0.113.0/24（/0は使えません）');
+  const isps = list('isps', 'ISP', v => text(v), 'は正しくありません。');
+  const countries = list('countries', 'Country', v => typeof v === 'string' && /^[a-z]{2}$/i.test(v.trim()) ? v.trim().toUpperCase() : null, 'は2文字の国コードで入力してください。例: JP');
+
+  let nextdnsProfileId = null;
+  if (raw.nextdnsProfileId != null && raw.nextdnsProfileId !== '') {
+    nextdnsProfileId = parseProfileId(raw.nextdnsProfileId);
+    if (!nextdnsProfileId) errors.push('NextDNS Profile IDは半角英数字、ハイフン、アンダースコアで入力してください。');
+  }
+  const date = (key, label) => {
+    const v = raw[key];
+    if (typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) && !Number.isNaN(Date.parse(v))) return new Date(v).toISOString();
+    errors.push(`${label}が正しくありません。`);
+    return null;
+  };
+  const createdAt = date('createdAt', '作成日時'), updatedAt = date('updatedAt', '更新日時');
+  return { errors, value: errors.length ? null : { id, name, asns, cidrs, isps, countries, nextdnsProfileId, createdAt, updatedAt } };
+}
+
+function parseProfileId(v) {
+  return typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v.trim()) ? v.trim() : null;
+}
+
+function validateProfileList(rawList) {
+  if (!Array.isArray(rawList)) return { errors: ['profilesが配列ではありません。'], profiles: [] };
+  if (rawList.length > MAX_PROFILES) return { errors: [`プロファイルは${MAX_PROFILES}件までです。`], profiles: [] };
+  const errors = [], profiles = [], ids = new Set();
+  rawList.forEach((raw, i) => {
+    const r = validateProfile(raw);
+    r.errors.forEach(e => errors.push(`${i + 1}件目: ${e}`));
+    if (!r.value) return;
+    if (ids.has(r.value.id)) errors.push(`${i + 1}件目: IDが重複しています。`);
+    ids.add(r.value.id);
+    profiles.push(r.value);
+  });
+  return { errors, profiles };
+}
+
+function parseImport(json) {
+  let data;
+  try { data = JSON.parse(json); } catch { return { errors: ['JSONとして読み取れません。'], profiles: [] }; }
+  if (!isObject(data) || data.app !== 'network-checker') return { errors: ['Network Checkerのエクスポートファイルではありません。'], profiles: [] };
+  if (data.version !== 1) return { errors: ['対応していないファイルのバージョンです。'], profiles: [] };
+  return validateProfileList(data.profiles);
+}
+
+function exportJSON() {
+  return JSON.stringify({ app: 'network-checker', version: 1, exportedAt: new Date().toISOString(), profiles }, null, 2);
+}
+
+/* ---------- localStorage ---------- */
+const warnings = new Set();
+function readStore(key, fallback) {
+  let raw = null;
+  try {
+    raw = localStorage.getItem(key);
+    return raw === null ? fallback : JSON.parse(raw);
+  } catch {
+    if (raw === null) warnings.add('localStorageを利用できないため、プロファイルと履歴を保存できません。');
+    else backupBroken(key, raw);
+    return fallback;
+  }
+}
+function backupBroken(key, raw) {
+  try { localStorage.setItem(`${key}.broken`, raw); } catch { /* 退避できなくても診断は続ける */ }
+  warnings.add(`保存データの一部を読み取れませんでした。元のデータはlocalStorageの「${key}.broken」に残しています。`);
+}
+function writeStore(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+  catch { toast('ブラウザの保存領域に書き込めませんでした。'); return false; }
+}
+
+function loadProfiles() {
+  const raw = readStore(KEYS.profiles, []);
+  const r = validateProfileList(raw);
+  if (r.errors.length) backupBroken(KEYS.profiles, JSON.stringify(raw));
+  return r.profiles;
+}
+function loadHistory() {
+  const raw = readStore(KEYS.history, []);
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(e => isObject(e) && typeof e.at === 'string' && !Number.isNaN(Date.parse(e.at)) && Object.hasOwn(STATES, e.state)).slice(0, HISTORY_LIMIT).map(e => ({
+    at: e.at, state: e.state,
+    profiles: Array.isArray(e.profiles) ? e.profiles.map(p => text(p, 80)).filter(Boolean) : [],
+    asn: parseASN(e.asn), isp: text(e.isp), nextdns: text(e.nextdns), tls: text(e.tls),
+  }));
+}
+function loadSettings() {
+  const raw = readStore(KEYS.settings, null);
+  const list = isObject(raw) && Array.isArray(raw.expectedProtocols) ? raw.expectedProtocols : ENCRYPTED_PROTOCOLS;
+  return { expectedProtocols: ENCRYPTED_PROTOCOLS.filter(p => list.includes(p)) };
+}
+
+function saveProfiles(next) {
+  if (!writeStore(KEYS.profiles, next)) return false;
+  profiles = next;
+  render();
+  return true;
+}
+
+/* ---------- 診断用APIの呼び出し ---------- */
+class CheckError extends Error {}
+
+async function fetchJSON(url, signal) {
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, TIMEOUT_MS);
+  const cancel = () => ctrl.abort();
+  signal.addEventListener('abort', cancel);
+  try {
+    const res = await fetch(url, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctrl.signal });
+    if (!res.ok) throw new CheckError(`HTTP ${res.status} が返されました`);
+    const body = await res.text();
+    let data;
+    try { data = JSON.parse(body); } catch { throw new CheckError('応答を読み取れませんでした'); }
+    if (!isObject(data)) throw new CheckError('応答の形式が想定と異なります');
+    return data;
+  } catch (e) {
+    if (e instanceof CheckError) throw e;
+    if (timedOut) throw new CheckError(`${TIMEOUT_MS / 1000}秒以内に応答がありませんでした`);
+    throw new CheckError('接続できませんでした（通信の遮断、広告ブロッカー、サービス停止など）');
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+async function fetchGeo(signal) {
+  const d = await fetchJSON('https://api.ip.sb/geoip', signal);
+  const code = typeof d.country_code === 'string' && /^[A-Z]{2}$/i.test(d.country_code) ? d.country_code.toUpperCase() : null;
+  const geo = {
+    ip: parseIP(d.ip) ? d.ip.trim() : null, asn: parseASN(d.asn), isp: text(d.isp),
+    organization: text(d.organization) || text(d.asn_organization), country: text(d.country), countryCode: code,
+  };
+  if (!geo.ip && !geo.asn) throw new CheckError('応答にIPアドレスとASNが含まれていません');
+  return geo;
+}
+
+// 応答には端末名なども含まれるため、判定に使う項目だけを取り出す
+function parseNextDNS(d) {
+  const status = text(d.status, 40), profile = parseProfileId(d.profile);
+  const protocol = text(d.protocol, 20)?.toUpperCase() || null;
+  if (status === 'ok') return { use: 'active', profile, protocol };
+  if (status === 'unconfigured') return { use: 'inactive', profile: null, protocol: null };
+  // statusがなくProfile IDだけ返る応答もある。Protocolは不明のまま扱う
+  if (!status && profile) return { use: 'active', profile, protocol };
+  return { use: 'unknown', profile, protocol };
+}
+
+async function fetchNextDNS(signal) {
+  const once = async () => parseNextDNS(await fetchJSON(`https://${randomHex()}.test.nextdns.io/`, signal));
+  const first = await once();
+  if (first.use === 'inactive' || first.protocol) return first;
+  // 情報が欠けた応答のときは、別のサブドメインで1回だけ取り直す
+  try {
+    const second = await once();
+    return second.use !== 'unknown' ? second : first;
+  } catch { return first; }
+}
+
+async function fetchTLS(signal) {
+  // tlsversion.com はCORSヘッダーなしでwwwへ転送するため、転送先を直接呼び出す
+  const d = await fetchJSON('https://www.tlsversion.com/v1/version.json', signal);
+  const version = text(d.version, 40);
+  if (!version) throw new CheckError('応答にTLSバージョンが含まれていません');
+  return { version };
+}
+
+/* ---------- 照合 ---------- */
+// 'match' | 'mismatch' | 'unknown'
+function checkProfile(profile, geo) {
+  if (!geo || geo.asn === null) return 'unknown';
+  if (!profile.asns.includes(geo.asn)) return 'mismatch';
+  if (!profile.cidrs.length) return 'match';
+  if (!geo.ip) return 'unknown';
+  return profile.cidrs.some(c => inCIDR(geo.ip, c)) ? 'match' : 'mismatch';
+}
+
+function evaluate(geo, list) {
+  if (!geo || geo.asn === null) return { state: 'unknown', reason: 'no-data', matched: [] };
+  if (!list.length) return { state: 'unknown', reason: 'no-profiles', matched: [] };
+  const results = list.map(p => ({ p, r: checkProfile(p, geo) }));
+  const matched = results.filter(x => x.r === 'match').map(x => x.p);
+  if (matched.length > 1) return { state: 'ambiguous', matched };
+  if (matched.length === 1) return { state: 'match', matched };
+  if (results.some(x => x.r === 'unknown')) return { state: 'unknown', reason: 'no-ip', matched };
+  return { state: 'mismatch', matched };
+}
+
+const sameText = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+function compareRows(p, geo) {
+  const asn = geo.asn, ip = geo.ip;
+  const row = (label, registered, current, result, extra) => ({ label, registered, current, result, extra, mono: /^(ASN|IP)/.test(label) });
+  const judge = (registered, current, test) => !registered.length ? 'none' : current === null ? 'unknown' : test ? 'same' : 'diff';
+  const cidrHit = ip !== null && p.cidrs.some(c => inCIDR(ip, c));
+  const ipVersion = ip && parseIP(ip).version;
+  const noFamily = ip && p.cidrs.length && !p.cidrs.some(c => parseCIDR(c).version === ipVersion);
+  return [
+    row('ASN', p.asns.map(a => `AS${a}`).join('、'), asn === null ? null : `AS${asn}`, judge(p.asns, asn, p.asns.includes(asn))),
+    row('IPアドレス / CIDR', p.cidrs.join('、'), ip, judge(p.cidrs, ip, cidrHit), noFamily ? `IPv${ipVersion}のCIDRは未登録です` : null),
+    row('ISP（補助）', p.isps.join('、'), geo.isp, judge(p.isps, geo.isp, geo.isp && p.isps.some(i => sameText(i, geo.isp)))),
+    row('Country（補助）', p.countries.join('、'), geo.countryCode, judge(p.countries, geo.countryCode, p.countries.includes(geo.countryCode))),
+  ];
+}
+
+// 不一致のときに最初に見せる比較対象。判定には使わない
+function closestProfile(list, geo) {
+  const weights = [8, 4, 2, 1];
+  const score = p => compareRows(p, geo).reduce((s, r, i) => s + (r.result === 'same' ? weights[i] : 0), 0);
+  return list.reduce((best, p) => score(p) > score(best) ? p : best, list[0]);
+}
+
+/* ---------- DNSとTLSの評価（照合結果には影響させない） ---------- */
+function assessProtocol(dns) {
+  if (dns.use === 'inactive') return { tone: '', note: 'NextDNSを利用していないため確認できません' };
+  if (!dns.protocol) return { tone: '', note: '応答に含まれていないため判定できません' };
+  if (PLAIN_PROTOCOLS.includes(dns.protocol)) return { tone: 'warn', note: '暗号化されていないプロトコルです' };
+  if (!ENCRYPTED_PROTOCOLS.includes(dns.protocol)) return { tone: '', note: '未知のプロトコルのため判定できません' };
+  return settings.expectedProtocols.includes(dns.protocol)
+    ? { tone: 'ok', note: '期待するプロトコルと一致' }
+    : { tone: 'warn', note: '期待するプロトコルに含まれていません' };
+}
+
+// 一致したプロファイルの設定値を使う。一致がなければ、登録済みの全設定値と比べる
+function assessProfileId(dns, matched) {
+  const source = (matched.length ? matched : profiles).filter(p => p.nextdnsProfileId);
+  if (!source.length) return { tone: '', note: '期待するProfile IDは設定されていません' };
+  if (dns.use === 'inactive') return { tone: 'warn', note: `NextDNSを利用していません。設定値: ${unique(source.map(p => p.nextdnsProfileId)).join('、')}` };
+  if (!dns.profile) return { tone: '', note: '取得できないため設定値と比較できません' };
+  const hits = source.filter(p => p.nextdnsProfileId === dns.profile);
+  if (hits.length) return { tone: 'ok', note: `「${hits.map(p => p.name).join('」「')}」の設定値と一致` };
+  return { tone: 'warn', note: `設定値と不一致。設定値: ${unique(source.map(p => p.nextdnsProfileId)).join('、')}` };
+}
+
+function assessTLS(version) {
+  if (/^TLS 1\.[23]$/.test(version)) return { tone: '', note: 'www.tlsversion.com との接続で使用' };
+  if (/^(TLS 1\.[01]|SSL.*)$/.test(version)) return { tone: 'warn', note: '現在は非推奨の古いバージョンです' };
+  return { tone: '', note: '未知の値のため評価できません' };
+}
+
+/* ---------- 状態と診断の実行 ---------- */
+const LOADING = { status: 'loading' };
+let profiles = [], history = [], settings = { expectedProtocols: ENCRYPTED_PROTOCOLS };
+let results = { geo: LOADING, dns: LOADING, tls: LOADING };
+let compareId = null, showAllHistory = false, running = null, checkedAt = null;
+
+async function runCheck() {
+  if (running) running.abort();
+  const ctrl = running = new AbortController();
+  results = { geo: LOADING, dns: LOADING, tls: LOADING };
+  compareId = null; checkedAt = null;
+  render();
+
+  const track = async (key, fn) => {
+    let r;
+    try { r = { status: 'ok', data: await fn(ctrl.signal) }; }
+    catch (e) { r = { status: 'error', message: e instanceof CheckError ? e.message : '予期しないエラーが発生しました' }; }
+    if (running !== ctrl) return;
+    results[key] = r;
+    render();
+  };
+  await Promise.all([track('geo', fetchGeo), track('dns', fetchNextDNS), track('tls', fetchTLS)]);
+  if (running !== ctrl) return;
+  running = null;
+  checkedAt = new Date().toISOString();
+  addHistory();
+  render();
+}
+
+const currentGeo = () => results.geo.status === 'ok' ? results.geo.data : null;
+
+const DNS_USE = { active: '利用中', inactive: '利用していない', unknown: '判定不可' };
+function addHistory() {
+  const geo = currentGeo(), ev = evaluate(geo, profiles);
+  const dns = results.dns.status === 'ok' ? results.dns.data : null;
+  const next = [{
+    at: checkedAt, state: ev.state, profiles: ev.matched.map(p => p.name),
+    asn: geo ? geo.asn : null, isp: geo ? geo.isp : null,
+    nextdns: dns ? DNS_USE[dns.use] + (dns.protocol ? `（${dns.protocol}）` : '') : '取得失敗',
+    tls: results.tls.status === 'ok' ? results.tls.data.version : '取得失敗',
+  }, ...history].slice(0, HISTORY_LIMIT);
+  if (writeStore(KEYS.history, next)) history = next;
+}
+
+/* ---------- 描画 ---------- */
+function render() {
+  renderVerdict(); renderNetwork(); renderSecurity(); renderProfiles(); renderHistory();
+  $('banner').hidden = !warnings.size;
+  $('banner').textContent = [...warnings].join(' ');
+}
+
+function verdictText(ev) {
+  const names = ev.matched.map(p => p.name).join('、');
+  if (ev.state === 'match') return ['登録情報と一致', names, 'いまいる場所のプロファイル名と同じか確かめてください。名前が違えば、普段と異なる接続です。'];
+  if (ev.state === 'mismatch') return ['登録情報と不一致', '', '登録済みのどのプロファイルとも一致しません。接続先を確かめてください。VPN、テザリング、回線の切り替えでも不一致になります。'];
+  if (ev.state === 'ambiguous') return ['複数のプロファイルに一致', names, 'どのネットワークかを1つに特定できません。CIDRを設定すると絞り込める場合があります。'];
+  if (ev.reason === 'no-profiles') return ['比べる登録がありません', '', '信頼できるネットワークに接続していることを確かめてから、この接続を登録してください。次回から差分を確認できます。'];
+  if (ev.reason === 'no-ip') return ['照合できません', '', 'IPアドレスを取得できず、CIDRを確認できませんでした。異常を示すものではありません。'];
+  const failed = results.geo.status === 'error';
+  return ['照合できません', '', failed ? `接続情報の取得に失敗しました。${results.geo.message}。異常を示すものではありません。` : '取得した情報にASNが含まれていません。異常を示すものではありません。'];
+}
+
+function renderVerdict() {
+  const loading = results.geo.status === 'loading';
+  const geo = currentGeo(), ev = evaluate(geo, profiles);
+  const state = loading ? 'checking' : ev.state;
+  const [title, names, detail] = loading ? ['接続情報を確認中', '', '登録済みのプロファイルと比べます。'] : verdictText(ev);
+  $('verdict').dataset.state = state;
+  // 同じ文言を書き直すと読み上げが重複するため、変わったときだけ更新する
+  const set = (id, v) => { if ($(id).textContent !== v) $(id).textContent = v; $(id).hidden = !v; };
+  set('state-text', title); set('state-names', names);
+  set('state-tag', loading ? '' : STATE_EN[ev.state]);
+  set('state-detail', detail);
+  $('checked-at').replaceChildren(...(checkedAt ? [h('span', { class: 'long' }, '最終確認 '), h('time', { class: 'mono', datetime: checkedAt }, formatDate(checkedAt))] : []));
+  $('recheck').disabled = !!running;
+  $('recheck').classList.toggle('is-running', !!running);
+  $('recheck-label').textContent = running ? '確認中' : '再取得';
+  $('register').hidden = !geo || geo.asn === null;
+  renderCompare(geo, ev);
+}
+
+function renderCompare(geo, ev) {
+  const box = $('compare');
+  box.hidden = !geo || !profiles.length;
+  if (box.hidden) { box.replaceChildren(); return; }
+  const p = profiles.find(x => x.id === compareId) || ev.matched[0] || closestProfile(profiles, geo);
+  const labels = { same: '一致', diff: '不一致', unknown: '現在値を取得できません', none: '登録なし' };
+  const hadFocus = document.activeElement && document.activeElement.id === 'compare-select';
+  box.replaceChildren(
+    h('div', { class: 'panel-head' },
+      h('h2', null, icon('git-compare-arrows'), '登録値と現在値'),
+      h('label', null, '比べるプロファイル',
+        h('select', { id: 'compare-select', onchange: e => { compareId = e.target.value; renderVerdict(); } },
+          profiles.map(x => h('option', { value: x.id, selected: x.id === p.id }, x.name))))),
+    h('table', { class: 'diff-table' },
+      h('thead', null, h('tr', null, ['項目', '登録値', '現在値'].map(t => h('th', { scope: 'col' }, t)))),
+      h('tbody', null, compareRows(p, geo).map(r => h('tr', { class: r.result === 'diff' ? 'is-diff' : '' },
+        h('th', { scope: 'row' }, r.label),
+        h('td', null, h('span', { class: `value ${r.mono ? 'mono' : ''}` }, r.registered || 'なし')),
+        h('td', null, h('span', { class: `value ${r.mono ? 'mono' : ''}` }, r.current || '取得不可'), h('span', { class: 'result' }, labels[r.result] + (r.extra ? `（${r.extra}）` : ''))))))));
+  if (hadFocus) $('compare-select').focus();
+}
+
+const EMPTY_VALUES = ['確認中', '取得失敗', '取得不可'];
+const MONO_LABELS = ['IPアドレス', 'ASN', 'DNS Protocol', 'Profile ID', 'TLS Version'];
+function fact(label, value, note, tone) {
+  const cls = EMPTY_VALUES.includes(value) ? 'is-empty' : MONO_LABELS.includes(label) ? 'mono' : '';
+  return h('div', null, h('dt', null, label), h('dd', null, h('span', { class: cls }, value), note ? h('span', { class: `note ${tone || ''}` }, note) : null));
+}
+function pending(labels, r) {
+  return labels.map((l, i) => r.status === 'loading' ? fact(l, '確認中') : fact(l, '取得失敗', i === 0 ? r.message : null));
+}
+
+function renderNetwork() {
+  const labels = ['IPアドレス', 'ASN', 'ISP', 'Organization', 'Country'], g = currentGeo();
+  $('network').replaceChildren(...(!g ? pending(labels, results.geo) : [
+    g.ip, g.asn === null ? null : `AS${g.asn}`, g.isp, g.organization,
+    g.country && g.countryCode ? `${g.country}（${g.countryCode}）` : g.country || g.countryCode,
+  ].map((v, i) => fact(labels[i], v || '取得不可'))));
+}
+
+function renderSecurity() {
+  const { dns, tls } = results, rows = [];
+  if (dns.status !== 'ok') rows.push(...pending(['NextDNS', 'DNS Protocol', 'Profile ID'], dns));
+  else {
+    const d = dns.data, proto = assessProtocol(d), pid = assessProfileId(d, evaluate(currentGeo(), profiles).matched);
+    rows.push(fact('NextDNS', DNS_USE[d.use], d.use === 'unknown' ? '応答から利用状況を読み取れません' : null),
+      fact('DNS Protocol', d.protocol || '取得不可', proto.note, proto.tone),
+      fact('Profile ID', d.profile || '取得不可', pid.note, pid.tone));
+  }
+  if (tls.status !== 'ok') rows.push(...pending(['TLS Version'], tls));
+  else { const a = assessTLS(tls.data.version); rows.push(fact('TLS Version', tls.data.version, a.note, a.tone)); }
+  $('security').replaceChildren(...rows);
+}
+
+function renderProtocolChecks() {
+  $('protocol-checks').replaceChildren(...ENCRYPTED_PROTOCOLS.map(p => h('label', null,
+    h('input', { type: 'checkbox', checked: settings.expectedProtocols.includes(p), onchange: e => {
+      const next = { expectedProtocols: ENCRYPTED_PROTOCOLS.filter(x => x === p ? e.target.checked : settings.expectedProtocols.includes(x)) };
+      if (writeStore(KEYS.settings, next)) settings = next; else e.target.checked = !e.target.checked;
+      renderSecurity();
+    } }), p)));
+}
+
+function renderProfiles() {
+  const geo = currentGeo(), canAdd = !!geo && geo.asn !== null;
+  $('export').disabled = !profiles.length;
+  if (!profiles.length) {
+    $('profiles').replaceChildren(h('p', { class: 'empty' }, 'プロファイルはまだありません。自宅やオフィスなど、信頼できるネットワークに接続しているときに「この接続を登録」を押してください。'));
+    return;
+  }
+  $('profiles').replaceChildren(h('ul', null, profiles.map(p => h('li', { class: 'profile' },
+    h('div', null,
+      h('h3', null, p.name, checkProfile(p, geo) === 'match' ? h('span', { class: 'now' }, '現在の接続と一致') : null),
+      h('dl', { class: 'meta' }, [
+        ['ASN', p.asns.map(a => `AS${a}`).join('、'), 'mono'], ['CIDR', p.cidrs.join('、'), 'mono'],
+        ['ISP', p.isps.join('、')], ['Country', p.countries.join('、')], ['NextDNS ID', p.nextdnsProfileId, 'mono'],
+      ].filter(m => m[1]).map(([k, v, c]) => h('div', null, h('dt', null, k), h('dd', { class: c }, v)))),
+      h('p', { class: 'hint' }, `作成 ${formatDate(p.createdAt)}、更新 ${formatDate(p.updatedAt)}`)),
+    h('div', { class: 'actions' },
+      canAdd ? h('button', { type: 'button', 'aria-label': `${p.name}に現在の接続を追加`, onclick: () => openEditor({ profile: p, addCurrent: true }) }, icon('plus'), '現在の接続を追加') : null,
+      h('button', { type: 'button', class: 'ghost square', title: '編集', 'aria-label': `${p.name}を編集`, onclick: () => openEditor({ profile: p }) }, icon('pencil')),
+      h('button', { type: 'button', class: 'ghost square', title: '削除', 'aria-label': `${p.name}を削除`, onclick: () => confirmDialog('プロファイルを削除', `「${p.name}」を削除します。元に戻せません。`, [['削除', () => {
+        if (saveProfiles(profiles.filter(x => x.id !== p.id))) toast(`「${p.name}」を削除しました`);
+      }]]) }, icon('trash-2')))))));
+}
+
+function renderHistory() {
+  $('clear-history').hidden = !history.length;
+  if (!history.length) { $('history').replaceChildren(h('p', { class: 'empty' }, '診断が終わると、ここに結果が残ります。')); return; }
+  const heads = ['日時', '照合結果', 'プロファイル', 'ASN', 'ISP', 'NextDNS', 'TLS'];
+  const shown = showAllHistory ? history : history.slice(0, HISTORY_PREVIEW);
+  $('history').replaceChildren(
+    h('table', { class: 'small' },
+      h('thead', null, h('tr', null, heads.map(t => h('th', { scope: 'col' }, t)))),
+      h('tbody', null, shown.map(e => h('tr', null,
+        [formatDate(e.at), STATES[e.state], e.profiles.join('、') || 'なし', e.asn ? `AS${e.asn}` : '取得不可', e.isp || '取得不可', e.nextdns || '不明', e.tls || '不明']
+          .map((v, i) => h('td', { 'data-label': heads[i], class: [0, 3, 6].includes(i) ? 'mono' : '' }, h('span', null, v))))))),
+    history.length > HISTORY_PREVIEW ? h('div', { class: 'history-more' }, h('button', { class: 'ghost', type: 'button', onclick: () => { showAllHistory = !showAllHistory; renderHistory(); } },
+      showAllHistory ? `最新${HISTORY_PREVIEW}件だけ表示` : `${history.length}件すべて表示`)) : '',
+    h('p', { class: 'panel-foot' }, `最新${HISTORY_LIMIT}件まで保存します。`));
+}
+
+/* ---------- ダイアログ ---------- */
+function confirmDialog(title, body, actions) {
+  const d = $('confirm');
+  $('confirm-title').textContent = title;
+  $('confirm-body').textContent = body;
+  $('confirm-actions').replaceChildren(
+    ...actions.map(([label, fn], i) => h('button', { type: 'button', class: i === 0 ? 'primary' : '', onclick: () => { d.close(); fn(); } }, label)),
+    h('button', { type: 'button', onclick: () => d.close() }, actions.length ? 'キャンセル' : '閉じる'));
+  d.showModal();
+}
+
+let editing = null;
+function openEditor({ profile = null, fromCurrent = false, addCurrent = false } = {}) {
+  const geo = currentGeo();
+  editing = profile;
+  const v = profile
+    ? { ...profile, asns: [...profile.asns], isps: [...profile.isps], countries: [...profile.countries] }
+    : { name: '', asns: [], cidrs: [], isps: [], countries: [], nextdnsProfileId: null };
+  const added = [];
+  if ((fromCurrent || addCurrent) && geo) {
+    if (geo.asn !== null && !v.asns.includes(geo.asn)) { v.asns.push(geo.asn); added.push(`AS${geo.asn}`); }
+    if (geo.isp && !v.isps.some(i => sameText(i, geo.isp))) { v.isps.push(geo.isp); added.push(geo.isp); }
+    if (geo.countryCode && !v.countries.includes(geo.countryCode)) { v.countries.push(geo.countryCode); added.push(geo.countryCode); }
+  }
+  $('editor-title').textContent = profile ? `「${profile.name}」を編集` : 'プロファイルを作成';
+  $('editor-callout').hidden = !(fromCurrent || addCurrent);
+  $('editor-callout').textContent = `${added.length ? `現在の接続から ${added.join('、')} を入力しました。` : '現在の接続のASN、ISP、Countryは登録済みです。'}本来のネットワークに接続していると確かめられる場合だけ保存してください。CIDRは自動で入力しません。`;
+  $('f-name').value = v.name;
+  $('f-asns').value = v.asns.map(a => `AS${a}`).join('\n');
+  $('f-cidrs').value = v.cidrs.join('\n');
+  $('f-isps').value = v.isps.join('\n');
+  $('f-countries').value = v.countries.join(', ');
+  $('f-nextdns').value = v.nextdnsProfileId || '';
+  $('hint-cidrs').textContent = `設定すると、ASNに加えてグローバルIPアドレスも確認します。192.168.x.xなどのLAN側アドレスは使えません。${geo && geo.ip ? `現在のIPアドレス: ${geo.ip}` : ''}`;
+  $('use-nextdns').hidden = !(results.dns.status === 'ok' && results.dns.data.profile);
+  $('editor-error').textContent = '';
+  $('editor').showModal();
+  $('f-name').focus();
+}
+
+function submitEditor(e) {
+  e.preventDefault();
+  const split = id => $(id).value.split(/[\s,、]+/).filter(Boolean);
+  const now = new Date().toISOString();
+  const r = validateProfile({
+    id: editing ? editing.id : randomHex(), name: $('f-name').value,
+    asns: split('f-asns'), cidrs: split('f-cidrs'),
+    isps: $('f-isps').value.split('\n').map(s => s.trim()).filter(Boolean),
+    countries: split('f-countries'), nextdnsProfileId: $('f-nextdns').value.trim(),
+    createdAt: editing ? editing.createdAt : now, updatedAt: now,
+  });
+  const exists = editing && profiles.some(p => p.id === editing.id);
+  if (!exists && profiles.length >= MAX_PROFILES) r.errors.push(`プロファイルは${MAX_PROFILES}件までです。`);
+  if (r.errors.length) { $('editor-error').textContent = r.errors.join('\n'); return; }
+  const next = exists ? profiles.map(p => p.id === r.value.id ? r.value : p) : [...profiles, r.value];
+  if (!saveProfiles(next)) { $('editor-error').textContent = '保存できませんでした。ブラウザの保存領域を確認してください。'; return; }
+  $('editor').close();
+  toast(`「${r.value.name}」を保存しました`);
+}
+
+async function importFile(file) {
+  if (file.size > IMPORT_MAX_BYTES) { confirmDialog('インポートできません', 'ファイルが1MBを超えています。', []); return; }
+  let json;
+  try { json = await file.text(); } catch { confirmDialog('インポートできません', 'ファイルを読み取れませんでした。', []); return; }
+  const { errors, profiles: incoming } = parseImport(json);
+  if (!errors.length && !incoming.length) errors.push('プロファイルが含まれていません。');
+  if (errors.length) {
+    const more = errors.length > 8 ? `\nほか${errors.length - 8}件` : '';
+    confirmDialog('インポートできません', `${errors.slice(0, 8).join('\n')}${more}\n\n登録済みのプロファイルは変更していません。`, []);
+    return;
+  }
+  const byId = new Map(incoming.map(p => [p.id, p]));
+  const updates = profiles.filter(p => byId.has(p.id)).length;
+  const apply = next => {
+    if (next.length > MAX_PROFILES) { toast(`プロファイルは${MAX_PROFILES}件までです。`); return; }
+    if (saveProfiles(next)) toast(`${incoming.length}件をインポートしました`);
+  };
+  const actions = [['追加・更新', () => {
+    const existing = new Set(profiles.map(p => p.id));
+    apply([...profiles.map(p => byId.get(p.id) || p), ...incoming.filter(p => !existing.has(p.id))]);
+  }]];
+  if (profiles.length) actions.push(['すべて置き換え', () => apply(incoming)]);
+  confirmDialog('プロファイルをインポート', `${incoming.map(p => `「${p.name}」`).join('、')}\n\n新規${incoming.length - updates}件、更新${updates}件です。読み込んだ接続情報は信頼済みとして照合に使われます。`, actions);
+}
+
+function exportFile() {
+  const url = URL.createObjectURL(new Blob([exportJSON()], { type: 'application/json' }));
+  const a = h('a', { href: url, download: `network-checker-${new Date().toISOString().slice(0, 10)}.json` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ---------- 起動 ---------- */
+function loadAll() { profiles = loadProfiles(); history = loadHistory(); settings = loadSettings(); }
+
+$('recheck').addEventListener('click', runCheck);
+$('register').addEventListener('click', () => openEditor({ fromCurrent: true }));
+$('new-profile').addEventListener('click', () => openEditor());
+$('editor-form').addEventListener('submit', submitEditor);
+$('use-nextdns').addEventListener('click', () => { $('f-nextdns').value = results.dns.data?.profile || ''; });
+document.querySelector('[data-close]').addEventListener('click', () => $('editor').close());
+$('export').addEventListener('click', exportFile);
+$('import').addEventListener('click', () => $('import-file').click());
+$('import-file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); });
+$('clear-history').addEventListener('click', () => confirmDialog('履歴を削除', `${history.length}件の履歴をすべて削除します。元に戻せません。`, [['削除', () => {
+  if (writeStore(KEYS.history, [])) { history = []; showAllHistory = false; renderHistory(); toast('履歴を削除しました'); }
+}]]));
+// 別のタブでの変更を取り込み、古い内容で上書きしないようにする
+window.addEventListener('storage', e => {
+  if (e.key === null || Object.values(KEYS).includes(e.key)) { loadAll(); renderProtocolChecks(); render(); }
+});
+
+// 入力中とダイアログ表示中を除き、Rキーで再取得する
+document.addEventListener('keydown', e => {
+  if (e.key.toLowerCase() !== 'r' || e.metaKey || e.ctrlKey || e.altKey || e.repeat || running) return;
+  if (document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select')) return;
+  runCheck();
+});
+
+loadAll();
+renderProtocolChecks();
+runCheck();
+
+// 回線が不安定でも診断が遅れないよう、Webフォントは診断を始めてから読み込む
+document.head.append(h('link', { rel: 'stylesheet', referrerpolicy: 'no-referrer', href: 'https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=JetBrains+Mono:wght@400..600&family=LINE+Seed+JP:wght@400;700&display=swap' }));
+</script>
+</body>
+</html>
